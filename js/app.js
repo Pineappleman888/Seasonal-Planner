@@ -136,13 +136,62 @@ function syncLabel() {
       return { text: 'Cloud synced', dotClass: 'online' };
     case 'syncing':
       return { text: 'Syncing…', dotClass: 'syncing' };
+    case 'offline_authed':
+      return { text: 'Offline · Syncs when online', dotClass: '' };
     case 'signed_out':
-      return { text: 'Cloud ready · Sign in', dotClass: '' };
+      return { text: 'Sign in required', dotClass: '' };
     case 'error':
       return { text: 'Sync issue · Tap settings', dotClass: '' };
     default:
       return { text: 'Saved on device', dotClass: '' };
   }
+}
+
+function renderAuthGateView() {
+  const settings = store.getSettings();
+  const isLoading = cloudSync.status === 'initializing';
+
+  if (isLoading) {
+    return `
+      <main class="auth-gate">
+        <div class="auth-card">
+          <div class="auth-brand">
+            <img class="auth-logo" src="./icons/icon.svg" alt="WagnerWay icon" />
+            <h1 class="auth-title">${escapeHtml(settings.familyName)}</h1>
+            <p class="auth-sub">Checking your family session…</p>
+          </div>
+        </div>
+      </main>
+    `;
+  }
+
+  return `
+    <main class="auth-gate">
+      <div class="auth-card">
+        <div class="auth-brand">
+          <img class="auth-logo" src="./icons/icon.svg" alt="WagnerWay icon" />
+          <h1 class="auth-title">${escapeHtml(settings.familyName)}</h1>
+          <p class="auth-sub">${escapeHtml(settings.subtitle)} · Private Family Login</p>
+        </div>
+
+        <div id="auth-error" class="auth-error" style="${cloudSync.lastError ? '' : 'display:none;'}">${escapeHtml(cloudSync.lastError || '')}</div>
+
+        <form id="auth-gate-form" style="display:flex; flex-direction:column; gap:13px;">
+          <div class="field">
+            <label for="gate-email">Email</label>
+            <input class="input" id="gate-email" type="email" autocomplete="email" required placeholder="family@example.com" />
+          </div>
+          <div class="field">
+            <label for="gate-pass">Password</label>
+            <input class="input" id="gate-pass" type="password" autocomplete="current-password" required placeholder="••••••••" />
+          </div>
+          <button class="pill-btn primary" type="submit" id="gate-submit-btn" style="width:100%; margin-top:4px;">Sign In</button>
+        </form>
+
+        <p class="auth-foot">Sign in once on each phone to keep your seasonal traditions synced privately.</p>
+      </div>
+    </main>
+  `;
 }
 
 /* ---------- Async Hydrate Local Blobs (Covers, PDFs, Memory Photos) ---------- */
@@ -814,7 +863,7 @@ function openItemModal(existingItem = null) {
 
       <div class="field">
         <label for="f-title">Name *</label>
-        <input class="input" id="f-title" type="text" required placeholder="e.g., Downtown Knoxville Tree Lighting" value="${escapeHtml(existingItem?.title || '')}" />
+        <input class="input" id="f-title" type="text" required placeholder="e.g., Holiday Lights Walk" value="${escapeHtml(existingItem?.title || '')}" />
       </div>
 
       <div class="field-row">
@@ -1185,7 +1234,6 @@ function openSettingsModal() {
         </div>
         <div class="btn-row">
           <button class="pill-btn primary sm" type="button" id="sb-signin-btn">Sign In</button>
-          <button class="pill-btn soft sm" type="button" id="sb-signup-btn">Create Family Account</button>
         </div>
       `
           : ''
@@ -1193,9 +1241,8 @@ function openSettingsModal() {
     </div>
 
     <div class="settings-card">
-      <h3>🧹 Manage Sample Data</h3>
+      <h3>🧹 Manage Data</h3>
       <div class="btn-row">
-        <button class="pill-btn soft sm" type="button" id="restore-samples-btn">Add Starter Examples</button>
         <button class="pill-btn danger sm" type="button" id="clear-all-btn">Clear All Items</button>
       </div>
     </div>
@@ -1290,7 +1337,8 @@ function openSettingsModal() {
     if (signOutBtn) {
       signOutBtn.addEventListener('click', async () => {
         await cloudSync.signOut();
-        openSettingsModal();
+        closeModal();
+        render();
         showToast('Signed out');
       });
     }
@@ -1316,37 +1364,6 @@ function openSettingsModal() {
       });
     }
 
-    const signUpBtn = sheet.querySelector('#sb-signup-btn');
-    if (signUpBtn) {
-      signUpBtn.addEventListener('click', async () => {
-        store.updateSettings({
-          supabaseUrl: sheet.querySelector('#sb-url').value.trim(),
-          supabaseAnonKey: sheet.querySelector('#sb-key').value.trim()
-        });
-        const email = sheet.querySelector('#sb-email').value.trim();
-        const pass = sheet.querySelector('#sb-pass').value;
-        if (!email || !pass) return showToast('Enter email and password (6+ chars).');
-        try {
-          const data = await cloudSync.signUp(email, pass);
-          if (data.session) {
-            closeModal();
-            render();
-            showToast('Family account created & synced!');
-          } else {
-            showToast('Account created! Check your email to confirm, then sign in.');
-          }
-        } catch (err) {
-          showToast(err.message || 'Could not create account.');
-        }
-      });
-    }
-
-    sheet.querySelector('#restore-samples-btn').addEventListener('click', () => {
-      store.restoreStarterItems();
-      render();
-      showToast('Added starter examples');
-    });
-
     sheet.querySelector('#clear-all-btn').addEventListener('click', () => {
       if (!confirm('Clear all items so you can start with a blank slate? (Download a backup first if you want to keep them.)')) {
         return;
@@ -1362,6 +1379,36 @@ function openSettingsModal() {
 /* ---------- Main Render & Event Wiring ---------- */
 
 function render() {
+  if (cloudSync.isConfigured() && (cloudSync.status === 'initializing' || !cloudSync.isAuthenticated())) {
+    closeModal();
+    appEl.innerHTML = renderAuthGateView();
+    const authForm = appEl.querySelector('#auth-gate-form');
+    if (authForm) {
+      authForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = appEl.querySelector('#gate-email').value.trim();
+        const pass = appEl.querySelector('#gate-pass').value;
+        const submitBtn = appEl.querySelector('#gate-submit-btn');
+        const errBox = appEl.querySelector('#auth-error');
+        if (!email || !pass) return;
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Signing in…';
+        errBox.style.display = 'none';
+        try {
+          await cloudSync.signIn(email, pass);
+          render();
+          showToast('Welcome back!');
+        } catch (err) {
+          errBox.textContent = err.message || 'Invalid email or password.';
+          errBox.style.display = 'block';
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Sign In';
+        }
+      });
+    }
+    return;
+  }
+
   if (ui.view === 'home') {
     appEl.innerHTML = renderHomeView();
   } else if (ui.view === 'month') {
@@ -1581,7 +1628,9 @@ store.subscribe((_state, meta) => {
 });
 
 cloudSync.onStatusChange(() => {
-  if (ui.view === 'home') render();
+  if (!cloudSync.isAuthenticated() || cloudSync.status === 'online' || cloudSync.status === 'offline_authed' || ui.view === 'home') {
+    render();
+  }
 });
 
 document.addEventListener('keydown', (e) => {

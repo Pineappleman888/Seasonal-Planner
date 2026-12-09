@@ -1,4 +1,4 @@
-const CACHE_NAME = 'wagnerway-v2';
+const CACHE_NAME = 'wagnerway-v3';
 const CORE_ASSETS = [
   './',
   './index.html',

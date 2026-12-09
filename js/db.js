@@ -333,6 +333,12 @@ class Store {
     this.persist({ type: 'clear_all', ids });
   }
 
+  clearLocalOnly() {
+    this.state.items = [];
+    this.state.deletedIds = [];
+    this.persist({ type: 'local_reset' });
+  }
+
   restoreStarterItems() {
     const starters = createStarterItems();
     this.importItems(starters);

@@ -181,15 +181,15 @@ export function buildCsvTemplate() {
     [
       'December',
       'Activity',
-      'Downtown Knoxville Tree Lighting',
+      'Holiday Lights Walk',
       'Free',
-      'Evening tree lighting, hot cocoa, and holiday lights walk.',
-      'https://www.knoxvilletn.gov/christmas',
-      'https://maps.google.com/?q=Krutch+Park+Knoxville+TN',
+      'Evening walk with hot cocoa to see neighborhood lights.',
+      'https://example.com',
+      'https://maps.google.com',
       '12-04',
       '18:00',
-      'Arrive early for garage parking',
-      'Hats and mittens | Thermos of cocoa | Stroller blanket'
+      'Pack warm hats and blankets',
+      'Hats and mittens | Thermos of cocoa | Blanket'
     ],
     [
       'October',

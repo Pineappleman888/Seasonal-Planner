@@ -2,15 +2,29 @@ import { store, getLocalFile, saveLocalFile } from './db.js';
 
 const SUPABASE_CDN = 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 const BUCKET_NAME = 'season-files';
+const AUTH_MARKER_KEY = 'wagnerway_authed_email_v1';
 
 class CloudSync {
   constructor() {
     this.client = null;
     this.user = null;
-    this.status = 'local'; // 'local' | 'signed_out' | 'syncing' | 'online' | 'error'
+    this.offlineEmail = null;
+    const { supabaseUrl, supabaseAnonKey } = store.getSettings();
+    this.status = supabaseUrl && supabaseAnonKey ? 'initializing' : 'local';
+    // 'local' | 'initializing' | 'signed_out' | 'offline_authed' | 'syncing' | 'online' | 'error'
     this.lastError = '';
     this.channel = null;
     this.statusListeners = new Set();
+  }
+
+  isConfigured() {
+    const { supabaseUrl, supabaseAnonKey } = store.getSettings();
+    return Boolean(supabaseUrl && supabaseAnonKey);
+  }
+
+  isAuthenticated() {
+    if (!this.isConfigured()) return true;
+    return Boolean(this.user || this.offlineEmail);
   }
 
   onStatusChange(fn) {
@@ -29,10 +43,12 @@ class CloudSync {
     if (!supabaseUrl || !supabaseAnonKey) {
       this.client = null;
       this.user = null;
+      this.offlineEmail = null;
       this.setStatus('local');
       return false;
     }
 
+    this.setStatus('initializing');
     try {
       const mod = await import(SUPABASE_CDN);
       this.client = mod.createClient(supabaseUrl.trim(), supabaseAnonKey.trim());
@@ -42,49 +58,51 @@ class CloudSync {
       this.client.auth.onAuthStateChange((_event, session) => {
         this.user = session?.user || null;
         if (this.user) {
+          this.offlineEmail = null;
+          localStorage.setItem(AUTH_MARKER_KEY, this.user.email || 'family');
           this.syncNow();
           this.subscribeRealtime();
         } else {
           this.unsubscribeRealtime();
+          this.offlineEmail = null;
+          localStorage.removeItem(AUTH_MARKER_KEY);
           this.setStatus('signed_out');
         }
       });
 
       if (this.user) {
+        this.offlineEmail = null;
+        localStorage.setItem(AUTH_MARKER_KEY, this.user.email || 'family');
         await this.syncNow();
         this.subscribeRealtime();
       } else {
+        localStorage.removeItem(AUTH_MARKER_KEY);
         this.setStatus('signed_out');
       }
       return true;
     } catch (err) {
-      this.setStatus('error', err.message || 'Could not load Supabase client.');
+      const cachedEmail = localStorage.getItem(AUTH_MARKER_KEY);
+      if (cachedEmail) {
+        this.offlineEmail = cachedEmail;
+        this.setStatus('offline_authed');
+        return true;
+      }
+      this.setStatus('signed_out', err.message || 'Unable to reach cloud sign-in.');
       return false;
     }
   }
 
   async signIn(email, password) {
     if (!this.client) await this.init();
-    if (!this.client) throw new Error('Enter your Supabase URL and Anon Key first.');
+    if (!this.client) throw new Error('Could not connect to cloud login. Check your internet connection.');
     const { data, error } = await this.client.auth.signInWithPassword({ email, password });
     if (error) throw error;
     this.user = data.user;
+    this.offlineEmail = null;
+    localStorage.setItem(AUTH_MARKER_KEY, this.user.email || email);
     await this.syncNow();
     this.subscribeRealtime();
     return data.user;
-  }
-
-  async signUp(email, password) {
-    if (!this.client) await this.init();
-    if (!this.client) throw new Error('Enter your Supabase URL and Anon Key first.');
-    const { data, error } = await this.client.auth.signUp({ email, password });
-    if (error) throw error;
-    this.user = data.user;
-    if (data.session) {
-      await this.syncNow();
-      this.subscribeRealtime();
-    }
-    return data;
   }
 
   async signOut() {
@@ -93,7 +111,10 @@ class CloudSync {
     }
     this.unsubscribeRealtime();
     this.user = null;
-    this.setStatus(this.client ? 'signed_out' : 'local');
+    this.offlineEmail = null;
+    localStorage.removeItem(AUTH_MARKER_KEY);
+    store.clearLocalOnly();
+    this.setStatus(this.isConfigured() ? 'signed_out' : 'local');
   }
 
   toRemoteRow(item) {
